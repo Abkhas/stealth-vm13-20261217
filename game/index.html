@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>SWITCHYARD MAILBAG</title>
+<style>html,body{margin:0;background:#f7e8c3}canvas{display:block;margin:0 auto}</style>
+</head><body>
+<canvas id="c" width="1024" height="640"></canvas>
+<script type="module">
+import { TOTALS, TOOLS, WARDEN_KINDS, CROSSINGS, YARD_NAMES, TIMETABLES,
+  PRIZE, GATE_LINE, START, gateOutcome, applyTool } from './campaign.js';
+const cv = document.getElementById('c'), x = cv.getContext('2d');
+const shot = new URLSearchParams(location.search).get('shot') || '1';
+const T = TOTALS;
+// Live state: crossing 73 of 144 (51%), mid-decision, never a cold menu.
+const S = { px: 268, py: 392, purse: START.purse, suspicion: START.suspicion,
+  crossing: START.crossing, msg: '', caught: false, won: false, t: 0,
+  wagonShift: 0, lampUntil: 0, hiddenUntil: 0, used: new Set() };
+if (shot === '4') { S.crossing = 121; S.purse = 512; S.suspicion = 41; S.px = 470; S.py = 300; }
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; press(e.key.toLowerCase()); });
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+function inVaneCone() { return S.px > 520 && S.py > 250 && S.py < 470 && S.wagonShift < 40; }
+function press(k) {
+  if (S.caught || S.won) { if (k === 'r') location.reload(); return; }
+  const tool = TOOLS.find(t => t.key === k);
+  if (tool) {
+    const next = applyTool(S.purse, S.suspicion, tool);
+    if (!next) { S.msg = 'PURSE CANNOT OVERSPEND — $' + S.purse + ' LEFT'; return; }
+    S.purse = next.purse; S.suspicion = next.suspicion; S.used.add(k);
+    if (k === '1') S.wagonShift = 120;
+    if (k === '5') S.lampUntil = S.t + 8;
+    if (k === '6') S.hiddenUntil = S.t + 10;
+    S.msg = tool.name + ' — ' + tool.gain + '; ' + tool.cost;
+    return;
+  }
+  if (k === 'e') { // run the gate: blind pressing drops the whole prize
+    const out = gateOutcome({ suspicion: S.suspicion, inCone: inVaneCone() });
+    if (out.caught) { S.caught = true; S.msg = 'VANE READS YOU AT THE GATE — MAILBAG DROPPED, -$' + PRIZE; }
+    else { S.won = true; S.msg = 'THROUGH UNSEEN — MAILBAG KEPT, +$' + PRIZE; }
+  }
+  if (k === 'r') location.reload();
+}
+function step(dt) {
+  S.t += dt;
+  const sp = 150 * dt;
+  if (keys['a'] || keys['arrowleft']) S.px -= sp;
+  if (keys['d'] || keys['arrowright']) S.px += sp;
+  if (keys['w'] || keys['arrowup']) S.py -= sp;
+  if (keys['s'] || keys['arrowdown']) S.py += sp;
+  S.px = Math.max(30, Math.min(650, S.px)); S.py = Math.max(150, Math.min(560, S.py));
+  if (S.t < S.hiddenUntil) S.suspicion = Math.max(0, S.suspicion - 2.5 * dt);
+}
+// ---------- drawing helpers ----------
+const INK = '#20242e', PAPER = '#fff6dd';
+function rect(a, b, w, h, c) { x.fillStyle = c; x.fillRect(a, b, w, h); }
+function txt(s, a, b, size, c = INK, bold = true, align = 'left') {
+  x.fillStyle = c; x.font = (bold ? '800 ' : '600 ') + size + 'px Arial, sans-serif';
+  x.textAlign = align; x.fillText(s, a, b); x.textAlign = 'left';
+}
+function wrap(s, a, b, size, max, c = INK, lh = 15) {
+  x.font = '600 ' + size + 'px Arial'; let line = '', yy = b;
+  for (const w of s.split(' ')) {
+    if (x.measureText(line + w).width > max && line) { txt(line, a, yy, size, c, false); yy += lh; line = ''; }
+    line += w + ' ';
+  }
+  if (line) txt(line, a, yy, size, c, false);
+  return yy + lh;
+}
+function cone(gx, gy, ang, len, spread, c) {
+  x.fillStyle = c; x.beginPath(); x.moveTo(gx, gy);
+  x.arc(gx, gy, len, ang - spread, ang + spread); x.closePath(); x.fill();
+}
+function person(gx, gy, coat, hat, scale = 1) {
+  x.fillStyle = 'rgba(0,0,0,.18)'; x.beginPath();
+  x.ellipse(gx, gy + 16 * scale, 13 * scale, 5 * scale, 0, 0, 7); x.fill();
+  rect(gx - 7 * scale, gy + 12 * scale, 6 * scale, 10 * scale, '#2b2f38');
+  rect(gx + 2 * scale, gy + 12 * scale, 6 * scale, 10 * scale, '#2b2f38');
+  rect(gx - 9 * scale, gy - 8 * scale, 18 * scale, 22 * scale, coat);
+  rect(gx - 9 * scale, gy + 4 * scale, 18 * scale, 4 * scale, 'rgba(255,255,255,.5)');
+  x.fillStyle = '#f2c79b'; x.beginPath(); x.arc(gx, gy - 16 * scale, 8 * scale, 0, 7); x.fill();
+  x.fillStyle = INK; x.beginPath(); x.arc(gx - 3 * scale, gy - 16 * scale, 1.4 * scale, 0, 7);
+  x.arc(gx + 3 * scale, gy - 16 * scale, 1.4 * scale, 0, 7); x.fill();
+  rect(gx - 9 * scale, gy - 25 * scale, 18 * scale, 4 * scale, hat);
+  rect(gx - 6 * scale, gy - 32 * scale, 12 * scale, 8 * scale, hat);
+}
+function wagon(wx, wy, w, c, label) {
+  rect(wx, wy + 40, w, 8, '#3a3f4a');
+  for (let i = 0; i < 4; i++) { x.fillStyle = '#20242e'; x.beginPath();
+    x.arc(wx + 16 + i * (w - 32) / 3, wy + 52, 9, 0, 7); x.fill(); }
+  rect(wx, wy, w, 44, c); rect(wx, wy, w, 9, 'rgba(255,255,255,.35)');
+  for (let i = 1; i < 6; i++) rect(wx + i * w / 6, wy + 4, 3, 36, 'rgba(0,0,0,.22)');
+  txt(label, wx + w / 2, wy + 29, 15, '#ffffff', true, 'center');
+}
+function header(headline) {
+  rect(0, 0, 1024, 92, '#173a5e');
+  txt('SWITCHYARD MAILBAG', 18, 34, 26, '#ffd94d');
+  txt('crossing ' + S.crossing + '/' + T.crossings + ' · ' +
+    Math.round(S.crossing / T.crossings * 100) + '% · purse $' + S.purse +
+    ' · suspicion ' + Math.round(S.suspicion) + '% / gate line ' + GATE_LINE + '%',
+    1006, 30, 15, '#ffffff', true, 'right');
+  txt(headline, 18, 70, 21, '#ffffff');
+  rect(0, 92, 1024, 6, '#e4572e');
+}
+function footer() {
+  rect(0, 596, 1024, 44, INK);
+  txt(T.yards + ' YARDS × ' + T.timetables + ' TIMETABLES = ' + T.crossings +
+    ' CROSSINGS · ' + T.marks + ' SIGNAL MARKS · ' + T.wardens + ' WARDENS · ' +
+    T.kinds + ' KINDS · ' + T.tools + ' PRICED TOOLS · ' + T.wagons + ' WAGONS',
+    512, 624, 14.5, '#ffd94d', true, 'center');
+}
+// ---------- shot 1 / live play: the priced gate decision ----------
+function scene() {
+  header('Throw the $85 points or drop the $720 mailbag to Inspector Vane');
+  rect(0, 98, 688, 498, '#f2d492');               // sunlit ballast yard
+  for (let i = 0; i < 90; i++) rect((i * 173) % 688, 110 + (i * 97) % 470, 7, 4, '#dfc07c');
+  const rows = [168, 262, 356, 450];
+  for (const ry of rows) {                        // four running lines
+    rect(0, ry + 34, 688, 5, '#6b7280'); rect(0, ry + 46, 688, 5, '#6b7280');
+    for (let i = 0; i < 24; i++) rect(i * 29, ry + 32, 16, 22, '#8a6a45');
+  }
+  // vision cones first, so wagons visibly cut them
+  const sway = Math.sin(S.t * 0.7) * 0.25;
+  cone(262, 228, 0.5 + sway, 150, 0.42, 'rgba(228,87,46,.30)');
+  cone(362, 316, 2.6 - sway, 145, 0.42, 'rgba(228,87,46,.30)');
+  cone(210, 492, -0.4 + sway, 140, 0.42, 'rgba(228,87,46,.30)');
+  cone(592, 356, Math.PI, 185, 0.5, 'rgba(200,30,40,.38)'); // Vane, gate
+  wagon(40, 160, 190, '#c75146', 'MAIL');
+  wagon(330, 160, 170, '#2e7d6b', 'COAL');
+  wagon(120, 254, 200, '#38618c', 'GOODS');
+  wagon(398 + S.wagonShift * 0.4, 348, 158, '#e0a526', 'TIMBER');
+  // signal posts, crates and the priced points lever fill the yard
+  for (const [sx, sy, lamp] of [[268, 150, '#c0392b'], [556, 244, '#2e7d6b']]) {
+    rect(sx, sy, 6, 58, '#3a3f4a'); rect(sx - 7, sy - 16, 20, 24, INK);
+    x.fillStyle = lamp; x.beginPath(); x.arc(sx + 3, sy - 4, 6, 0, 7); x.fill();
+  }
+  for (const [cx2, cy2] of [[24, 316], [52, 316], [38, 292], [612, 168], [640, 168]])
+    { rect(cx2, cy2, 26, 24, '#b07a45'); rect(cx2, cy2, 26, 5, '#8a5a2b'); }
+  rect(338, 404, 8, 34, '#3a3f4a');
+  x.strokeStyle = '#a41623'; x.lineWidth = 5; x.beginPath();
+  x.moveTo(342, 406); x.lineTo(366, 382); x.stroke();
+  x.fillStyle = '#a41623'; x.beginPath(); x.arc(368, 380, 8, 0, 7); x.fill();
+  txt('POINTS LEVER $85', 342, 372, 12, '#a41623', true, 'center');
+  wagon(60, 442, 180, '#7a4a8c', 'PARCELS');
+  wagon(360, 442, 170, '#2e7d6b', 'MAIL');
+  rect(618, 292, 70, 166, '#173a5e');              // the gate house
+  txt('GATE', 653, 326, 18, '#ffd94d', true, 'center');
+  txt('EXIT →', 653, 352, 15, '#ffffff', true, 'center');
+  person(262, 228, '#38618c', '#20242e', 1.3); txt('POINTSMAN turns 0.4s', 282, 224, 12, INK, true);
+  person(362, 316, '#7a4a8c', '#20242e', 1.3); txt('YARD CLERK 15%', 382, 312, 12, INK, true);
+  person(210, 512, '#2e7d6b', '#20242e', 1.3); txt('LAMPMAN 6 tiles', 210, 550, 12, INK, true, 'center');
+  person(592, 356, '#a41623', '#ffd94d', 1.45);
+  txt('INSPECTOR VANE', 592, 532, 14, '#a41623', true, 'center');
+  txt('reads gate 2.0s', 592, 550, 12, INK, true, 'center');
+  // you, with the mailbag, in live state between wagons
+  person(S.px, S.py, '#e4572e', '#173a5e', 1.45);
+  rect(S.px + 10, S.py - 2, 22, 17, '#8a5a2b'); txt('$720', S.px + 21, S.py + 11, 10, '#fff', true, 'center');
+  txt('YOU + MAILBAG', S.px, S.py + 40, 13, '#a41623', true, 'center');
+  x.strokeStyle = '#a41623'; x.setLineDash([6, 5]); x.lineWidth = 3;
+  x.beginPath(); x.moveTo(S.px + 24, S.py); x.lineTo(618, 356); x.stroke(); x.setLineDash([]);
+  rect(14, 108, 392, 30, '#a41623');
+  txt('NEAR MISS — VANE WARY, cone on the gate lane', 24, 129, 14, '#ffffff');
+  // right panel: numbered priced options, quantified
+  rect(688, 98, 336, 498, PAPER); rect(688, 98, 5, 498, '#e4572e');
+  txt('NEXT MOVE — EVERY WAY IS PRICED', 706, 126, 16, '#173a5e');
+  let yy = 152;
+  for (const t of TOOLS.slice(0, 4)) {
+    const price = t.price < 0 ? '+$' + (-t.price) : '$' + t.price;
+    txt(t.key + '. ' + t.name + '  ' + price, 706, yy, 16, t.price < 0 ? '#2e7d6b' : '#a41623');
+    yy = wrap(t.gain + '; ' + t.cost + ' → suspicion ' +
+      Math.max(0, START.suspicion + t.suspicion) + '%', 726, yy + 17, 12.5, 282, INK, 15) + 8;
+  }
+  txt('E. RUN THE GATE  $0', 706, yy, 16, INK);
+  yy = wrap('in Vane cone or ≥' + GATE_LINE + '% = caught, drop $' + PRIZE +
+    '. Blind press loses.', 726, yy + 17, 12.5, 282, INK, 15) + 10;
+  txt('PURSE $' + S.purse + ' — cannot overspend', 706, yy, 14, '#173a5e'); yy += 12;
+  rect(706, yy, 300, 14, '#e5d9b8'); rect(706, yy, 300 * S.purse / 600, 14, '#2e7d6b'); yy += 34;
+  txt('SUSPICION ' + Math.round(S.suspicion) + '%  ·  gate line ' + GATE_LINE + '%', 706, yy, 14, '#a41623'); yy += 12;
+  rect(706, yy, 300, 14, '#e5d9b8'); rect(706, yy, 300 * S.suspicion / 100, 14, '#e4572e');
+  rect(706 + 300 * GATE_LINE / 100, yy - 3, 3, 20, '#a41623'); yy += 38;
+  txt('WASD move · 1–6 tools · E gate · R restart', 706, yy, 12.5, INK, false);
+  if (S.msg) { rect(14, 552, 660, 34, INK); txt(S.msg.slice(0, 88), 24, 574, 13, '#ffd94d'); }
+  footer();
+}
+// ---------- shot 2: proof sheet, counted not claimed ----------
+function proof() {
+  header('Counted, not claimed: every total below is summed from campaign data');
+  rect(0, 98, 1024, 498, PAPER);
+  const rows = [
+    ['Crossings', T.yards + ' yards × ' + T.timetables + ' timetables = ' + T.crossings],
+    ['Signal marks', T.crossings + ' crossings × 3 marks = ' + T.marks + ' (unseen / par / purse)'],
+    ['Wardens', T.wardens + ' posted across the campaign, ' + T.kinds + ' kinds'],
+    ['Wagons as cover', T.wagons + ' wagons; a rolled wagon cuts a cone in two'],
+    ['Priced tools', T.tools + ' tools, one purse, overspend refused by construction'],
+    ['Gate arithmetic', 'blind run = -$' + PRIZE + '; priced options $40–$90 or +$70 wages'],
+  ];
+  let yy = 142;
+  for (const [a, b] of rows) {
+    txt(a, 40, yy, 19, '#173a5e'); txt(b, 300, yy, 18, INK, false);
+    rect(40, yy + 10, 944, 2, '#e5d9b8'); yy += 40;
+  }
+  txt('WARDEN KINDS — TELL AND COUNTER', 40, yy + 14, 17, '#a41623'); yy += 44;
+  WARDEN_KINDS.forEach((w, i) => {
+    const cx = 40 + (i % 3) * 330, cy = yy + Math.floor(i / 3) * 52;
+    txt(w.name, cx, cy, 15, '#173a5e');
+    txt(w.tell, cx, cy + 18, 12.5, INK, false);
+    txt('→ ' + w.beat, cx, cy + 35, 12.5, '#2e7d6b', false);
+  });
+  footer();
+}
+// ---------- shot 3: campaign map, 36 yards × 4 timetables ----------
+function map() {
+  header('The whole campaign on one sheet: ' + T.crossings + ' crossings, ' + T.marks + ' marks');
+  rect(0, 98, 1024, 498, '#173a5e');
+  TIMETABLES.forEach((tt, i) => txt(tt.name.toUpperCase() + ' par ' + tt.par + 's',
+    190 + i * 205, 132, 15, '#ffd94d', true, 'center'));
+  YARD_NAMES.forEach((name, yi) => {
+    const col = Math.floor(yi / 18), row = yi % 18;
+    const bx = 24 + col * 512, by = 148 + row * 24;
+    txt(name, bx, by + 13, 12.5, '#ffffff', false);
+    TIMETABLES.forEach((tt, ti) => {
+      const c = CROSSINGS[yi * 4 + ti];
+      const done = c.id < S.crossing, now = c.id === S.crossing;
+      rect(bx + 150 + ti * 82, by, 74, 18, now ? '#e4572e' : done ? '#2e7d6b' : '#38618c');
+      txt(c.wardens + 'w · ' + c.wagons + ' wag', bx + 187 + ti * 82, by + 13, 10.5, '#ffffff', true, 'center');
+    });
+  });
+  txt('orange = you are here, crossing ' + S.crossing + '/' + T.crossings +
+    ' · green = crossed unseen · every cell is a real generated crossing',
+    512, 586, 14, '#ffd94d', true, 'center');
+  footer();
+}
+function draw() {
+  if (shot === '2') proof();
+  else if (shot === '3') map();
+  else scene();
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (shot === '1' || shot === '4') step(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
